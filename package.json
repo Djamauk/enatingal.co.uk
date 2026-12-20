@@ -4,7 +4,12 @@
   "private": true,
   "description": "Enatingal Ltd static website with a password-protected blog publishing gateway",
   "dependencies": {
+    "@vercel/blob": "3.0.0",
     "marked": "12.0.2",
     "sanitize-html": "2.13.0"
-  }
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  },
+  "type": "module"
 }

@@ -1,17 +1,15 @@
-'use strict';
-
-const {
+import {
   safeEqual,
   slugify,
   isValidSlug,
+  cleanHttpsUrl,
   renderMarkdown,
   plainExcerpt,
-  renderPostPage,
-  renderIndexPage,
-  readRepoFile,
-  commitFiles,
-  loadPosts
-} = require('./_lib');
+  loadPosts,
+  loadPost,
+  savePost,
+  removePost
+} from './_lib.js';
 
 const MAX_TITLE = 140;
 const MAX_EXCERPT = 300;
@@ -22,7 +20,7 @@ function send(res, status, payload) {
   res.status(status).json(payload);
 }
 
-module.exports = async function handler(req, res) {
+export default async function handler(req, res) {
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'POST');
     return send(res, 405, { error: 'Method not allowed' });
@@ -52,9 +50,9 @@ module.exports = async function handler(req, res) {
 
       case 'get': {
         if (!isValidSlug(body.slug)) return send(res, 400, { error: 'Invalid post' });
-        const text = await readRepoFile(`content/blog/${body.slug}.json`);
-        if (!text) return send(res, 404, { error: 'Post not found' });
-        return send(res, 200, { post: JSON.parse(text) });
+        const post = await loadPost(body.slug);
+        if (!post) return send(res, 404, { error: 'Post not found' });
+        return send(res, 200, { post });
       }
 
       case 'preview': {
@@ -66,6 +64,7 @@ module.exports = async function handler(req, res) {
         const title = String(body.title || '').trim().slice(0, MAX_TITLE);
         const markdown = String(body.markdown || '').slice(0, MAX_BODY);
         const author = String(body.author || '').trim().slice(0, MAX_AUTHOR);
+        const cover = cleanHttpsUrl(body.cover);
         if (!title) return send(res, 400, { error: 'Please add a title' });
         if (!markdown.trim()) return send(res, 400, { error: 'Please write some content' });
 
@@ -86,28 +85,11 @@ module.exports = async function handler(req, res) {
         const existing = posts.find(p => p.slug === slug);
 
         const now = new Date().toISOString();
-        const post = {
-          slug,
-          title,
-          excerpt,
-          author,
-          date: existing ? existing.date : now,
-          updated: now
-        };
+        const date = existing ? existing.date : now;
+        const entry = { slug, title, excerpt, author, cover, date };
+        const nextPosts = existing ? posts.map(p => (p.slug === slug ? entry : p)) : [...posts, entry];
 
-        const nextPosts = existing
-          ? posts.map(p => (p.slug === slug ? { slug, title, excerpt, author, date: post.date } : p))
-          : [...posts, { slug, title, excerpt, author, date: post.date }];
-
-        await commitFiles(
-          [
-            { path: `blog/${slug}.html`, content: renderPostPage(post, html) },
-            { path: `content/blog/${slug}.json`, content: JSON.stringify({ ...post, markdown }, null, 2) + '\n' },
-            { path: 'blog/posts.json', content: JSON.stringify(nextPosts, null, 2) + '\n' },
-            { path: 'blog/index.html', content: renderIndexPage(nextPosts) }
-          ],
-          `Blog: ${existing ? 'update' : 'publish'} "${title}"`
-        );
+        await savePost({ ...entry, updated: now, markdown }, nextPosts);
         return send(res, 200, { ok: true, slug, url: `/blog/${slug}.html` });
       }
 
@@ -115,16 +97,7 @@ module.exports = async function handler(req, res) {
         if (!isValidSlug(body.slug)) return send(res, 400, { error: 'Invalid post' });
         const posts = await loadPosts();
         if (!posts.find(p => p.slug === body.slug)) return send(res, 404, { error: 'Post not found' });
-        const nextPosts = posts.filter(p => p.slug !== body.slug);
-        await commitFiles(
-          [
-            { path: `blog/${body.slug}.html`, delete: true },
-            { path: `content/blog/${body.slug}.json`, delete: true },
-            { path: 'blog/posts.json', content: JSON.stringify(nextPosts, null, 2) + '\n' },
-            { path: 'blog/index.html', content: renderIndexPage(nextPosts) }
-          ],
-          `Blog: delete "${body.slug}"`
-        );
+        await removePost(body.slug, posts.filter(p => p.slug !== body.slug));
         return send(res, 200, { ok: true });
       }
 
@@ -135,4 +108,4 @@ module.exports = async function handler(req, res) {
     console.error('blog api error:', err.message);
     return send(res, 500, { error: 'Something went wrong while saving. Please try again.' });
   }
-};
+}

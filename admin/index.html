@@ -37,6 +37,14 @@
         .hidden { display:none; }
         details { margin-top:8px; font-size:14px; color:var(--muted); }
         details code { background:#ECEEF1; padding:1px 5px; border-radius:4px; }
+        .tools { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin:6px 0 8px; }
+        .tools button { padding:8px 14px; font-size:14px; }
+        .progress { font-size:13px; color:var(--muted); }
+        .coverbox { display:flex; gap:14px; align-items:center; flex-wrap:wrap; }
+        .coverbox img { width:120px; height:70px; object-fit:cover; border-radius:6px; border:1px solid #E1E5EA; }
+        #preview video, #preview audio { max-width:100%; }
+        #preview .video-embed { position:relative; aspect-ratio:16/9; }
+        #preview .video-embed iframe { position:absolute; inset:0; width:100%; height:100%; border:0; }
     </style>
 </head>
 <body>
@@ -74,7 +82,21 @@
                     <label for="excerpt">Short summary <span style="font-weight:400;color:var(--muted)">(optional, shown on the blog list and in Google)</span></label>
                     <textarea id="excerpt" class="short" maxlength="300"></textarea>
 
+                    <label>Cover image <span style="font-weight:400;color:var(--muted)">(optional, shown at the top of the post and on the blog list)</span></label>
+                    <div class="coverbox">
+                        <img id="coverImg" class="hidden" alt="">
+                        <button type="button" class="secondary" id="coverBtn">Choose cover image</button>
+                        <button type="button" class="link hidden" id="coverRemove">Remove</button>
+                        <span class="progress" id="coverProg"></span>
+                    </div>
+                    <input type="file" id="coverFile" accept="image/*" class="hidden">
+
                     <label for="markdown">Post content</label>
+                    <div class="tools">
+                        <button type="button" class="secondary" id="mediaBtn">Add photo, video, audio or PDF</button>
+                        <span class="progress" id="mediaProg"></span>
+                    </div>
+                    <input type="file" id="mediaFile" accept="image/*,video/mp4,video/webm,video/quicktime,audio/*,application/pdf" multiple class="hidden">
                     <textarea id="markdown" required placeholder="Write your post here..."></textarea>
                     <details>
                         <summary>Formatting help</summary>
@@ -82,7 +104,9 @@
                             <code>## Heading</code> &nbsp; <code>### Smaller heading</code> &nbsp; <code>**bold**</code> &nbsp; <code>*italic*</code><br>
                             <code>- bullet point</code> &nbsp; <code>1. numbered point</code><br>
                             <code>[link text](https://example.com)</code><br>
-                            <code>![description](https://example.com/photo.jpg)</code> (images need a web address starting with https)
+                            <strong>Media:</strong> press "Add photo, video, audio or PDF" and the right code is inserted where your cursor is.<br>
+                            <strong>YouTube:</strong> paste the video link on a line of its own.<br>
+                            <strong>Other images:</strong> <code>![description](https://example.com/photo.jpg)</code> (web address must start with https)
                         </p>
                     </details>
 
@@ -102,11 +126,13 @@
         </section>
     </main>
 
-<script>
+<script type="module">
+import { upload } from '/assets/vendor/blob-client.js';
 (function () {
     var API = '/api/blog';
     var password = '';
     var editingSlug = null;
+    var coverUrl = '';
     var $ = function (id) { return document.getElementById(id); };
 
     function show(el, cls, text) { el.className = 'msg ' + cls; el.textContent = text; }
@@ -161,6 +187,7 @@
         $('publishBtn').textContent = 'Publish';
         $('cancelEdit').classList.add('hidden');
         $('preview').style.display = 'none';
+        setCover('');
     }
     $('cancelEdit').addEventListener('click', function () { resetForm(); clearMsg($('postMsg')); });
 
@@ -186,6 +213,7 @@
             title: $('title').value,
             author: $('author').value,
             excerpt: $('excerpt').value,
+            cover: coverUrl,
             markdown: $('markdown').value
         }).then(function (d) {
             show($('postMsg'), 'ok', 'Published. It will be live in about a minute at ' + location.origin + d.url);
@@ -230,6 +258,7 @@
             $('author').value = d.post.author || '';
             $('excerpt').value = d.post.excerpt || '';
             $('markdown').value = d.post.markdown || '';
+            setCover(d.post.cover || '');
             $('formTitle').textContent = 'Edit post';
             $('publishBtn').textContent = 'Save changes';
             $('cancelEdit').classList.remove('hidden');
@@ -245,6 +274,64 @@
             loadPosts();
         }).catch(function (err) { show($('postMsg'), 'err', err.message); });
     }
+
+    function setCover(url) {
+        coverUrl = url || '';
+        $('coverImg').classList.toggle('hidden', !coverUrl);
+        $('coverRemove').classList.toggle('hidden', !coverUrl);
+        if (coverUrl) $('coverImg').src = coverUrl;
+        $('coverBtn').textContent = coverUrl ? 'Change cover image' : 'Choose cover image';
+    }
+    $('coverRemove').addEventListener('click', function () { setCover(''); });
+
+    function uploadFile(file, progressEl) {
+        var clean = file.name.toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+/, '') || 'file';
+        return upload('blog/media/' + clean, file, {
+            access: 'public',
+            handleUploadUrl: '/api/upload',
+            clientPayload: JSON.stringify({ password: password }),
+            multipart: file.size > 20 * 1024 * 1024,
+            onUploadProgress: function (p) { progressEl.textContent = 'Uploading ' + file.name + ' ' + Math.round(p.percentage) + '%'; }
+        });
+    }
+
+    function insertAtCursor(text) {
+        var ta = $('markdown');
+        var start = ta.selectionStart == null ? ta.value.length : ta.selectionStart;
+        var end = ta.selectionEnd == null ? start : ta.selectionEnd;
+        var before = ta.value.slice(0, start);
+        var lead = before && !/\n\n$/.test(before) ? (/\n$/.test(before) ? '\n' : '\n\n') : '';
+        var chunk = lead + text + '\n\n';
+        ta.value = before + chunk + ta.value.slice(end);
+        ta.focus();
+        ta.selectionStart = ta.selectionEnd = before.length + chunk.length;
+    }
+
+    $('coverBtn').addEventListener('click', function () { $('coverFile').click(); });
+    $('coverFile').addEventListener('change', function () {
+        var f = this.files[0]; this.value = '';
+        if (!f) return;
+        var prog = $('coverProg');
+        uploadFile(f, prog).then(function (b) { setCover(b.url); prog.textContent = ''; })
+            .catch(function (err) { prog.textContent = ''; show($('postMsg'), 'err', 'Upload failed: ' + err.message); });
+    });
+
+    $('mediaBtn').addEventListener('click', function () { $('mediaFile').click(); });
+    $('mediaFile').addEventListener('change', function () {
+        var files = Array.prototype.slice.call(this.files); this.value = '';
+        var prog = $('mediaProg');
+        clearMsg($('postMsg'));
+        files.reduce(function (chain, f) {
+            return chain.then(function () {
+                return uploadFile(f, prog).then(function (b) {
+                    var label = f.name.replace(/\.[^.]+$/, '').replace(/[\[\]()]/g, '');
+                    if (f.type === 'application/pdf') insertAtCursor('[Download ' + label + ' (PDF)](' + b.url + ')');
+                    else insertAtCursor('![' + label + '](' + b.url + ')');
+                });
+            });
+        }, Promise.resolve()).then(function () { prog.textContent = 'Added. Use Preview to check.'; })
+          .catch(function (err) { prog.textContent = ''; show($('postMsg'), 'err', 'Upload failed: ' + err.message); });
+    });
 
     // stay signed in for this browser tab only
     try {

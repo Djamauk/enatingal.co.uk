@@ -1,14 +1,13 @@
-'use strict';
+import crypto from 'node:crypto';
+import { marked } from 'marked';
+import sanitizeHtml from 'sanitize-html';
+import { put, get, del } from '@vercel/blob';
 
-const crypto = require('crypto');
-const { marked } = require('marked');
-const sanitizeHtml = require('sanitize-html');
-
-const SITE_URL = 'https://www.enatingal.com';
+export const SITE_URL = 'https://www.enatingal.com';
 
 /* ---------- helpers ---------- */
 
-function esc(s) {
+export function esc(s) {
   return String(s == null ? '' : s)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
@@ -17,13 +16,13 @@ function esc(s) {
     .replace(/'/g, '&#39;');
 }
 
-function safeEqual(a, b) {
+export function safeEqual(a, b) {
   const ha = crypto.createHash('sha256').update(String(a)).digest();
   const hb = crypto.createHash('sha256').update(String(b)).digest();
   return crypto.timingSafeEqual(ha, hb);
 }
 
-function slugify(s) {
+export function slugify(s) {
   return String(s || '')
     .toLowerCase()
     .normalize('NFKD')
@@ -34,41 +33,79 @@ function slugify(s) {
     .replace(/-+$/g, '');
 }
 
-function isValidSlug(s) {
+export function isValidSlug(s) {
   return typeof s === 'string' && /^[a-z0-9]+(-[a-z0-9]+)*$/.test(s) && s.length <= 80;
 }
 
-function formatDate(iso) {
+export function formatDate(iso) {
   const d = new Date(iso);
   return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 }
 
-/* ---------- markdown ---------- */
+/** Only accept https web addresses (used for cover images). */
+export function cleanHttpsUrl(u) {
+  try {
+    const url = new URL(String(u || '').trim());
+    return url.protocol === 'https:' ? url.toString() : '';
+  } catch (e) {
+    return '';
+  }
+}
 
-function renderMarkdown(md) {
-  const raw = marked.parse(String(md || ''), { gfm: true, breaks: false });
+/* ---------- markdown with media support ---------- */
+
+const VIDEO_RE = /\.(mp4|webm|mov|m4v)(\?|#|$)/i;
+const AUDIO_RE = /\.(mp3|m4a|wav|ogg|aac)(\?|#|$)/i;
+const YOUTUBE_LINE_RE =
+  /^[ \t]*https?:\/\/(?:www\.|m\.)?(?:youtube\.com\/watch\?(?:[^\s]*&)?v=|youtu\.be\/|youtube\.com\/shorts\/)([A-Za-z0-9_-]{11})[^\s]*[ \t]*$/gm;
+
+const renderer = new marked.Renderer();
+renderer.image = function (href, title, text) {
+  const url = String(href || '');
+  if (VIDEO_RE.test(url)) {
+    return `<video controls preload="metadata" src="${esc(url)}"></video>`;
+  }
+  if (AUDIO_RE.test(url)) {
+    return `<audio controls preload="metadata" src="${esc(url)}"></audio>`;
+  }
+  return `<img src="${esc(url)}" alt="${esc(text)}"${title ? ` title="${esc(title)}"` : ''}>`;
+};
+
+export function renderMarkdown(md) {
+  const withEmbeds = String(md || '').replace(
+    YOUTUBE_LINE_RE,
+    (_m, id) =>
+      `\n<div class="video-embed"><iframe src="https://www.youtube-nocookie.com/embed/${id}" title="YouTube video" allowfullscreen loading="lazy"></iframe></div>\n`
+  );
+  const raw = marked.parse(withEmbeds, { gfm: true, breaks: false, renderer });
   return sanitizeHtml(raw, {
     allowedTags: [
       'h2', 'h3', 'h4', 'p', 'a', 'ul', 'ol', 'li', 'strong', 'em', 'b', 'i', 'blockquote',
-      'code', 'pre', 'hr', 'br', 'img', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'del'
+      'code', 'pre', 'hr', 'br', 'img', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'del',
+      'video', 'audio', 'div', 'iframe'
     ],
     allowedAttributes: {
       a: ['href', 'title', 'rel'],
       img: ['src', 'alt', 'title', 'loading'],
+      video: ['src', 'controls', 'preload'],
+      audio: ['src', 'controls', 'preload'],
+      iframe: ['src', 'title', 'allowfullscreen', 'loading'],
+      div: ['class'],
       th: ['align'],
       td: ['align']
     },
+    allowedClasses: { div: ['video-embed'] },
     allowedSchemes: ['http', 'https', 'mailto'],
-    allowedSchemesByTag: { img: ['https'] },
+    allowedSchemesByTag: { img: ['https'], video: ['https'], audio: ['https'], iframe: ['https'] },
+    allowedIframeHostnames: ['www.youtube-nocookie.com'],
     transformTags: {
       h1: 'h2',
-      a: sanitizeHtml.simpleTransform('a', { rel: 'noopener noreferrer' }),
-      img: sanitizeHtml.simpleTransform('img', { loading: 'lazy' })
-    },
+      a: sanitizeHtml.simpleTransform('a', { rel: 'noopener noreferrer' })
+    }
   });
 }
 
-function plainExcerpt(html, max = 160) {
+export function plainExcerpt(html, max = 160) {
   const text = sanitizeHtml(html, { allowedTags: [], allowedAttributes: {} })
     .replace(/\s+/g, ' ')
     .trim();
@@ -78,7 +115,7 @@ function plainExcerpt(html, max = 160) {
 
 /* ---------- page templates (match the main site look) ---------- */
 
-function pageShell({ title, description, canonicalPath, body, jsonLd }) {
+function pageShell({ title, description, canonicalPath, body, jsonLd, image, ogType = 'article' }) {
   const canonical = SITE_URL + canonicalPath;
   return `<!DOCTYPE html>
 <html lang="en">
@@ -90,8 +127,10 @@ function pageShell({ title, description, canonicalPath, body, jsonLd }) {
     <link rel="canonical" href="${esc(canonical)}">
     <meta property="og:title" content="${esc(title)}">
     <meta property="og:description" content="${esc(description)}">
-    <meta property="og:type" content="article">
-    <meta property="og:url" content="${esc(canonical)}">
+    <meta property="og:type" content="${ogType}">
+    <meta property="og:url" content="${esc(canonical)}">${image ? `
+    <meta property="og:image" content="${esc(image)}">
+    <meta name="twitter:card" content="summary_large_image">` : ''}
     <link rel="stylesheet" href="/assets/css/blog.css">${jsonLd ? `
     <script type="application/ld+json">${jsonLd.replace(/</g, '\\u003c')}</script>` : ''}
 </head>
@@ -119,7 +158,7 @@ ${body}
 `;
 }
 
-function renderPostPage(post, html) {
+export function renderPostPage(post, html) {
   const description = post.excerpt || plainExcerpt(html);
   const jsonLd = JSON.stringify({
     '@context': 'https://schema.org',
@@ -128,6 +167,7 @@ function renderPostPage(post, html) {
     description,
     datePublished: post.date,
     dateModified: post.updated || post.date,
+    ...(post.cover ? { image: post.cover } : {}),
     author: { '@type': 'Person', name: post.author || 'Enatingal Ltd' },
     publisher: { '@type': 'Organization', name: 'Enatingal Ltd' },
     mainEntityOfPage: `${SITE_URL}/blog/${post.slug}.html`
@@ -136,7 +176,8 @@ function renderPostPage(post, html) {
     <main class="post">
         <p class="back"><a href="/blog/">&larr; All posts</a></p>
         <h1>${esc(post.title)}</h1>
-        <p class="meta">${esc(formatDate(post.date))}${post.author ? ' &middot; ' + esc(post.author) : ''}</p>
+        <p class="meta">${esc(formatDate(post.date))}${post.author ? ' &middot; ' + esc(post.author) : ''}</p>${post.cover ? `
+        <img class="cover" src="${esc(post.cover)}" alt="">` : ''}
         <article class="post-body">
 ${html}
         </article>
@@ -146,15 +187,17 @@ ${html}
     description,
     canonicalPath: `/blog/${post.slug}.html`,
     body,
-    jsonLd
+    jsonLd,
+    image: post.cover
   });
 }
 
-function renderIndexPage(posts) {
+export function renderIndexPage(posts) {
   const sorted = [...posts].sort((a, b) => (a.date < b.date ? 1 : -1));
   const items = sorted.length
     ? sorted.map(p => `
-        <article class="card">
+        <article class="card">${p.cover ? `
+            <a href="/blog/${esc(p.slug)}.html"><img class="thumb" src="${esc(p.cover)}" alt="" loading="lazy"></a>` : ''}
             <h2><a href="/blog/${esc(p.slug)}.html">${esc(p.title)}</a></h2>
             <p class="meta">${esc(formatDate(p.date))}${p.author ? ' &middot; ' + esc(p.author) : ''}</p>
             <p>${esc(p.excerpt)}</p>
@@ -171,109 +214,70 @@ function renderIndexPage(posts) {
     title: 'Blog | Enatingal Ltd',
     description: 'News, articles and updates from Enatingal Ltd.',
     canonicalPath: '/blog/',
-    body
+    body,
+    ogType: 'website'
   });
 }
 
-/* ---------- GitHub: read files and commit several files at once ---------- */
-
-function ghConfig() {
-  const token = process.env.GITHUB_TOKEN;
-  if (!token) throw new Error('GITHUB_TOKEN is not set on the server');
-  return {
-    token,
-    repo: process.env.GITHUB_REPO || 'Djamauk/enatingal.co.uk',
-    branch: process.env.GITHUB_BRANCH || 'main'
-  };
+export function renderNotFound() {
+  return pageShell({
+    title: 'Post not found | Enatingal Ltd',
+    description: 'This post could not be found.',
+    canonicalPath: '/blog/',
+    body: `
+    <main class="listing">
+        <h1>Post not found</h1>
+        <p class="meta">It may have been moved or removed.</p>
+        <p><a class="read-more" href="/blog/">&larr; Back to the blog</a></p>
+    </main>`
+  });
 }
 
-async function gh(path, { method = 'GET', body, accept } = {}) {
-  const { token } = ghConfig();
-  const res = await fetch('https://api.github.com' + path, {
-    method,
-    headers: {
-      Authorization: `Bearer ${token}`,
-      Accept: accept || 'application/vnd.github+json',
-      'X-GitHub-Api-Version': '2022-11-28',
-      'User-Agent': 'enatingal-blog-gateway',
-      ...(body ? { 'Content-Type': 'application/json' } : {})
-    },
-    body: body ? JSON.stringify(body) : undefined
-  });
-  if (res.status === 404 && method === 'GET') return null;
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`GitHub ${method} ${path} failed (${res.status}): ${text.slice(0, 200)}`);
-  }
-  return accept && accept.includes('raw') ? res.text() : res.json();
-}
+/* ---------- storage: Vercel Blob (public store, JSON documents) ---------- */
 
-async function readRepoFile(filePath) {
-  const { repo, branch } = ghConfig();
-  const text = await gh(
-    `/repos/${repo}/contents/${filePath.split('/').map(encodeURIComponent).join('/')}?ref=${encodeURIComponent(branch)}`,
-    { accept: 'application/vnd.github.raw+json' }
-  );
-  return text;
-}
+const INDEX_PATH = 'blog/posts.json';
+const postPath = slug => `blog/posts/${slug}.json`;
 
-/**
- * Commit many file changes in ONE commit (so Vercel only deploys once).
- * changes: [{ path, content }]  -> create/update (utf-8 text)
- *          [{ path, delete: true }] -> remove
- */
-async function commitFiles(changes, message) {
-  const { repo, branch } = ghConfig();
-  const ref = await gh(`/repos/${repo}/git/ref/heads/${encodeURIComponent(branch)}`);
-  const baseSha = ref.object.sha;
-  const baseCommit = await gh(`/repos/${repo}/git/commits/${baseSha}`);
-
-  const tree = changes.map(c =>
-    c.delete
-      ? { path: c.path, mode: '100644', type: 'blob', sha: null }
-      : { path: c.path, mode: '100644', type: 'blob', content: c.content }
-  );
-  const newTree = await gh(`/repos/${repo}/git/trees`, {
-    method: 'POST',
-    body: { base_tree: baseCommit.tree.sha, tree }
-  });
-  const commit = await gh(`/repos/${repo}/git/commits`, {
-    method: 'POST',
-    body: {
-      message,
-      tree: newTree.sha,
-      parents: [baseSha],
-      author: { name: 'Blog gateway', email: 'saiddirie@enatingal.com' }
-    }
-  });
-  await gh(`/repos/${repo}/git/refs/heads/${encodeURIComponent(branch)}`, {
-    method: 'PATCH',
-    body: { sha: commit.sha }
-  });
-  return commit.sha;
-}
-
-async function loadPosts() {
-  const text = await readRepoFile('blog/posts.json');
-  if (!text) return [];
+async function readJson(pathname) {
   try {
-    const parsed = JSON.parse(text);
-    return Array.isArray(parsed) ? parsed : [];
+    const res = await get(pathname, { access: 'public', useCache: false });
+    if (!res || res.statusCode !== 200) return null;
+    return JSON.parse(await new Response(res.stream).text());
   } catch (e) {
-    return [];
+    if (e && /not.?found/i.test(`${e.name} ${e.message}`)) return null;
+    throw e;
   }
 }
 
-module.exports = {
-  esc,
-  safeEqual,
-  slugify,
-  isValidSlug,
-  renderMarkdown,
-  plainExcerpt,
-  renderPostPage,
-  renderIndexPage,
-  readRepoFile,
-  commitFiles,
-  loadPosts
-};
+async function writeJson(pathname, data) {
+  await put(pathname, JSON.stringify(data), {
+    access: 'public',
+    allowOverwrite: true,
+    addRandomSuffix: false,
+    contentType: 'application/json',
+    cacheControlMaxAge: 60
+  });
+}
+
+export async function loadPosts() {
+  const data = await readJson(INDEX_PATH);
+  return Array.isArray(data) ? data : [];
+}
+
+export async function loadPost(slug) {
+  return readJson(postPath(slug));
+}
+
+export async function savePost(post, nextIndex) {
+  await writeJson(postPath(post.slug), post);
+  await writeJson(INDEX_PATH, nextIndex);
+}
+
+export async function removePost(slug, nextIndex) {
+  await writeJson(INDEX_PATH, nextIndex);
+  try {
+    await del(postPath(slug));
+  } catch (e) {
+    /* index already updated; a leftover file is harmless */
+  }
+}
