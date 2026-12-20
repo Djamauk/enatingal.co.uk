@@ -87,9 +87,8 @@ export default async function handler(req, res) {
         const now = new Date().toISOString();
         const date = existing ? existing.date : now;
         const entry = { slug, title, excerpt, author, cover, date };
-        const nextPosts = existing ? posts.map(p => (p.slug === slug ? entry : p)) : [...posts, entry];
 
-        await savePost({ ...entry, updated: now, markdown }, nextPosts);
+        await savePost({ ...entry, updated: now, markdown });
         return send(res, 200, { ok: true, slug, url: `/blog/${slug}.html` });
       }
 
@@ -97,7 +96,7 @@ export default async function handler(req, res) {
         if (!isValidSlug(body.slug)) return send(res, 400, { error: 'Invalid post' });
         const posts = await loadPosts();
         if (!posts.find(p => p.slug === body.slug)) return send(res, 404, { error: 'Post not found' });
-        await removePost(body.slug, posts.filter(p => p.slug !== body.slug));
+        await removePost(body.slug);
         return send(res, 200, { ok: true });
       }
 

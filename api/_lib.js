@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { marked } from 'marked';
 import sanitizeHtml from 'sanitize-html';
-import { put, get, del } from '@vercel/blob';
+import { put, get, del, list } from '@vercel/blob';
 
 export const SITE_URL = 'https://www.enatingal.com';
 
@@ -235,8 +235,8 @@ export function renderNotFound() {
 
 /* ---------- storage: Vercel Blob (public store, JSON documents) ---------- */
 
-const INDEX_PATH = 'blog/posts.json';
-const postPath = slug => `blog/posts/${slug}.json`;
+const POSTS_PREFIX = 'blog/posts/';
+const postPath = slug => `${POSTS_PREFIX}${slug}.json`;
 
 async function readJson(pathname) {
   try {
@@ -249,8 +249,25 @@ async function readJson(pathname) {
   }
 }
 
-async function writeJson(pathname, data) {
-  await put(pathname, JSON.stringify(data), {
+// Each post is its own file, and the list of posts is built from the store's
+// file listing. There is no shared index file, so two quick saves can never
+// overwrite each other or leave a stale list behind.
+export async function loadPosts() {
+  const { blobs } = await list({ prefix: POSTS_PREFIX, limit: 1000 });
+  const docs = await Promise.all(
+    blobs.filter(b => b.pathname.endsWith('.json')).map(b => readJson(b.pathname))
+  );
+  return docs
+    .filter(Boolean)
+    .map(({ markdown, updated, ...meta }) => meta);
+}
+
+export async function loadPost(slug) {
+  return readJson(postPath(slug));
+}
+
+export async function savePost(post) {
+  await put(postPath(post.slug), JSON.stringify(post), {
     access: 'public',
     allowOverwrite: true,
     addRandomSuffix: false,
@@ -259,25 +276,6 @@ async function writeJson(pathname, data) {
   });
 }
 
-export async function loadPosts() {
-  const data = await readJson(INDEX_PATH);
-  return Array.isArray(data) ? data : [];
-}
-
-export async function loadPost(slug) {
-  return readJson(postPath(slug));
-}
-
-export async function savePost(post, nextIndex) {
-  await writeJson(postPath(post.slug), post);
-  await writeJson(INDEX_PATH, nextIndex);
-}
-
-export async function removePost(slug, nextIndex) {
-  await writeJson(INDEX_PATH, nextIndex);
-  try {
-    await del(postPath(slug));
-  } catch (e) {
-    /* index already updated; a leftover file is harmless */
-  }
+export async function removePost(slug) {
+  await del(postPath(slug));
 }
