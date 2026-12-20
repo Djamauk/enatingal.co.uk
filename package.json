@@ -1,0 +1,11 @@
+{
+  "name": "enatingal-website",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Enatingal Ltd static website with a password-protected blog publishing gateway",
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "marked": "^12.0.2",
+    "sanitize-html": "^2.13.0"
+  }
+}

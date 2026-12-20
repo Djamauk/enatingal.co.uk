@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow">
+    <title>Blog admin | Enatingal Ltd</title>
+    <style>
+        :root { --coral:#E63946; --navy:#1D3557; --bg:#F8F9FA; --text:#2B2D42; --muted:#6C757D; }
+        * { box-sizing:border-box; margin:0; padding:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif; }
+        body { background:var(--bg); color:var(--text); line-height:1.5; }
+        header { background:#fff; border-bottom:1px solid #E5E5E5; padding:16px 20px; display:flex; justify-content:space-between; align-items:center; }
+        header strong { color:var(--navy); }
+        main { max-width:900px; margin:0 auto; padding:32px 20px 80px; }
+        h1 { font-size:26px; color:var(--navy); margin-bottom:6px; }
+        h2 { font-size:19px; color:var(--navy); margin:32px 0 12px; }
+        p.hint { color:var(--muted); font-size:14px; margin-bottom:16px; }
+        label { display:block; font-weight:600; font-size:14px; margin:16px 0 6px; }
+        input[type=text], input[type=password], textarea { width:100%; padding:11px 12px; border:1px solid #CBD2D9; border-radius:6px; font-size:16px; background:#fff; }
+        textarea { min-height:340px; resize:vertical; font-family:ui-monospace,Menlo,Consolas,monospace; font-size:15px; }
+        textarea.short { min-height:70px; font-family:inherit; }
+        button { background:var(--coral); color:#fff; border:0; padding:11px 20px; border-radius:6px; font-size:15px; font-weight:600; cursor:pointer; }
+        button.secondary { background:var(--navy); }
+        button.link { background:none; color:var(--coral); padding:4px 8px; font-weight:600; }
+        button:disabled { opacity:.6; cursor:wait; }
+        .row { display:flex; gap:12px; margin-top:20px; flex-wrap:wrap; }
+        .box { background:#fff; border-radius:8px; padding:24px; box-shadow:0 4px 6px rgba(0,0,0,.04); }
+        .msg { margin-top:16px; padding:12px 14px; border-radius:6px; font-size:14px; display:none; }
+        .msg.ok { display:block; background:#E6F4EA; color:#1E6B34; }
+        .msg.err { display:block; background:#FDE8EA; color:#9B1C2C; }
+        #preview { display:none; margin-top:20px; background:#fff; border:1px solid #E1E5EA; border-radius:8px; padding:20px; }
+        #preview h2:first-child { margin-top:0; }
+        #preview img { max-width:100%; }
+        table { width:100%; border-collapse:collapse; background:#fff; border-radius:8px; overflow:hidden; }
+        th, td { text-align:left; padding:12px 14px; border-bottom:1px solid #EEF0F3; font-size:14px; }
+        th { background:#F1F3F6; color:var(--muted); font-weight:600; }
+        .hidden { display:none; }
+        details { margin-top:8px; font-size:14px; color:var(--muted); }
+        details code { background:#ECEEF1; padding:1px 5px; border-radius:4px; }
+    </style>
+</head>
+<body>
+    <header>
+        <strong>Enatingal Ltd &middot; Blog admin</strong>
+        <button class="link hidden" id="logout">Log out</button>
+    </header>
+
+    <main>
+        <!-- LOGIN -->
+        <section id="login" class="box" style="max-width:420px;margin:40px auto;">
+            <h1>Sign in</h1>
+            <p class="hint">Enter the blog password you were given.</p>
+            <form id="loginForm">
+                <label for="pw">Password</label>
+                <input type="password" id="pw" autocomplete="current-password" required>
+                <div class="row"><button type="submit">Sign in</button></div>
+                <div class="msg" id="loginMsg"></div>
+            </form>
+        </section>
+
+        <!-- EDITOR -->
+        <section id="app" class="hidden">
+            <h1 id="formTitle">New blog post</h1>
+            <p class="hint">Write your post, then press Publish. It goes live on the website in about a minute.</p>
+
+            <div class="box">
+                <form id="postForm">
+                    <label for="title">Title</label>
+                    <input type="text" id="title" maxlength="140" required>
+
+                    <label for="author">Author name <span style="font-weight:400;color:var(--muted)">(shown under the title)</span></label>
+                    <input type="text" id="author" maxlength="80">
+
+                    <label for="excerpt">Short summary <span style="font-weight:400;color:var(--muted)">(optional, shown on the blog list and in Google)</span></label>
+                    <textarea id="excerpt" class="short" maxlength="300"></textarea>
+
+                    <label for="markdown">Post content</label>
+                    <textarea id="markdown" required placeholder="Write your post here..."></textarea>
+                    <details>
+                        <summary>Formatting help</summary>
+                        <p style="margin-top:8px">
+                            <code>## Heading</code> &nbsp; <code>### Smaller heading</code> &nbsp; <code>**bold**</code> &nbsp; <code>*italic*</code><br>
+                            <code>- bullet point</code> &nbsp; <code>1. numbered point</code><br>
+                            <code>[link text](https://example.com)</code><br>
+                            <code>![description](https://example.com/photo.jpg)</code> (images need a web address starting with https)
+                        </p>
+                    </details>
+
+                    <div class="row">
+                        <button type="button" class="secondary" id="previewBtn">Preview</button>
+                        <button type="submit" id="publishBtn">Publish</button>
+                        <button type="button" class="link hidden" id="cancelEdit">Cancel editing</button>
+                    </div>
+                    <div class="msg" id="postMsg"></div>
+                </form>
+            </div>
+
+            <div id="preview"></div>
+
+            <h2>Published posts</h2>
+            <div id="posts"><p class="hint">Loading...</p></div>
+        </section>
+    </main>
+
+<script>
+(function () {
+    var API = '/api/blog';
+    var password = '';
+    var editingSlug = null;
+    var $ = function (id) { return document.getElementById(id); };
+
+    function show(el, cls, text) { el.className = 'msg ' + cls; el.textContent = text; }
+    function clearMsg(el) { el.className = 'msg'; el.textContent = ''; }
+
+    function call(payload) {
+        payload.password = password;
+        return fetch(API, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        }).then(function (r) {
+            return r.json().catch(function () { return {}; }).then(function (data) {
+                if (!r.ok) throw new Error(data.error || 'Request failed');
+                return data;
+            });
+        });
+    }
+
+    function enter() {
+        $('login').classList.add('hidden');
+        $('app').classList.remove('hidden');
+        $('logout').classList.remove('hidden');
+        loadPosts();
+    }
+
+    function leave() {
+        password = '';
+        try { sessionStorage.removeItem('blogpw'); } catch (e) {}
+        $('app').classList.add('hidden');
+        $('logout').classList.add('hidden');
+        $('login').classList.remove('hidden');
+        $('pw').value = '';
+    }
+
+    $('loginForm').addEventListener('submit', function (e) {
+        e.preventDefault();
+        password = $('pw').value;
+        clearMsg($('loginMsg'));
+        call({ action: 'login' }).then(function () {
+            try { sessionStorage.setItem('blogpw', password); } catch (e) {}
+            enter();
+        }).catch(function (err) { show($('loginMsg'), 'err', err.message); });
+    });
+
+    $('logout').addEventListener('click', leave);
+
+    function resetForm() {
+        editingSlug = null;
+        $('postForm').reset();
+        $('formTitle').textContent = 'New blog post';
+        $('publishBtn').textContent = 'Publish';
+        $('cancelEdit').classList.add('hidden');
+        $('preview').style.display = 'none';
+    }
+    $('cancelEdit').addEventListener('click', function () { resetForm(); clearMsg($('postMsg')); });
+
+    $('previewBtn').addEventListener('click', function () {
+        call({ action: 'preview', markdown: $('markdown').value }).then(function (d) {
+            var box = $('preview');
+            box.innerHTML = '<h1 style="margin-bottom:6px"></h1><div></div>';
+            box.firstChild.textContent = $('title').value || 'Untitled';
+            box.lastChild.innerHTML = d.html; // sanitised by the server
+            box.style.display = 'block';
+            box.scrollIntoView({ behavior: 'smooth' });
+        }).catch(function (err) { show($('postMsg'), 'err', err.message); });
+    });
+
+    $('postForm').addEventListener('submit', function (e) {
+        e.preventDefault();
+        clearMsg($('postMsg'));
+        var btn = $('publishBtn');
+        btn.disabled = true;
+        call({
+            action: 'publish',
+            slug: editingSlug,
+            title: $('title').value,
+            author: $('author').value,
+            excerpt: $('excerpt').value,
+            markdown: $('markdown').value
+        }).then(function (d) {
+            show($('postMsg'), 'ok', 'Published. It will be live in about a minute at ' + location.origin + d.url);
+            resetForm();
+            loadPosts();
+        }).catch(function (err) {
+            show($('postMsg'), 'err', err.message);
+        }).then(function () { btn.disabled = false; });
+    });
+
+    function loadPosts() {
+        call({ action: 'list' }).then(function (d) {
+            var box = $('posts');
+            if (!d.posts.length) { box.innerHTML = '<p class="hint">No posts yet.</p>'; return; }
+            var table = document.createElement('table');
+            table.innerHTML = '<thead><tr><th>Title</th><th>Date</th><th></th></tr></thead><tbody></tbody>';
+            d.posts.forEach(function (p) {
+                var tr = document.createElement('tr');
+                var td1 = document.createElement('td');
+                var a = document.createElement('a');
+                a.href = '/blog/' + p.slug + '.html'; a.target = '_blank'; a.textContent = p.title;
+                td1.appendChild(a);
+                var td2 = document.createElement('td');
+                td2.textContent = new Date(p.date).toLocaleDateString('en-GB');
+                var td3 = document.createElement('td');
+                var edit = document.createElement('button'); edit.className = 'link'; edit.textContent = 'Edit';
+                edit.onclick = function () { startEdit(p.slug); };
+                var del = document.createElement('button'); del.className = 'link'; del.textContent = 'Delete';
+                del.onclick = function () { removePost(p); };
+                td3.appendChild(edit); td3.appendChild(del);
+                tr.appendChild(td1); tr.appendChild(td2); tr.appendChild(td3);
+                table.lastChild.appendChild(tr);
+            });
+            box.innerHTML = ''; box.appendChild(table);
+        }).catch(function (err) { $('posts').innerHTML = ''; show($('postMsg'), 'err', err.message); });
+    }
+
+    function startEdit(slug) {
+        call({ action: 'get', slug: slug }).then(function (d) {
+            editingSlug = slug;
+            $('title').value = d.post.title || '';
+            $('author').value = d.post.author || '';
+            $('excerpt').value = d.post.excerpt || '';
+            $('markdown').value = d.post.markdown || '';
+            $('formTitle').textContent = 'Edit post';
+            $('publishBtn').textContent = 'Save changes';
+            $('cancelEdit').classList.remove('hidden');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        }).catch(function (err) { show($('postMsg'), 'err', err.message); });
+    }
+
+    function removePost(p) {
+        if (!confirm('Delete "' + p.title + '"? This removes it from the website.')) return;
+        call({ action: 'delete', slug: p.slug }).then(function () {
+            show($('postMsg'), 'ok', 'Deleted. The website updates in about a minute.');
+            if (editingSlug === p.slug) resetForm();
+            loadPosts();
+        }).catch(function (err) { show($('postMsg'), 'err', err.message); });
+    }
+
+    // stay signed in for this browser tab only
+    try {
+        var saved = sessionStorage.getItem('blogpw');
+        if (saved) {
+            password = saved;
+            call({ action: 'login' }).then(enter).catch(leave);
+        }
+    } catch (e) {}
+})();
+</script>
+</body>
+</html>
